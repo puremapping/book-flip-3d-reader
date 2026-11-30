@@ -5,8 +5,9 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 // 严格使用本地打包的 PDF.js Worker，杜绝外部 CDN 拦截
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
-const PAGE_CANVAS_W = 896;
-const PAGE_CANVAS_H = 1260;
+// 提升离屏渲染分辨率至 1024 x 1440，确保文字边缘锐利清晰
+const PAGE_CANVAS_W = 1024;
+const PAGE_CANVAS_H = 1440;
 
 const SAMPLE_TEXT = `第一章 纸页间的物理光影
 
@@ -24,7 +25,7 @@ const SAMPLE_TEXT = `第一章 纸页间的物理光影
 
 当你想要暂时合上书本或跳转到全书的某一厚度的位置时，可以点击顶部的“合上书”按钮、按下键盘空格键，或在移动端使用双指捏合手势。
 
-书本合拢后，镜头会平滑切换至便于观察书口厚度（Fore-edge）的侧俯视角。此时将鼠标悬停或用手指按住书口厚度层上下滑动，书口侧面会亮起一条金色缝隙，并实时浮现避让手指遮挡的页码与章节预估。点击或松开手指的瞬间，书本便会从你选中的缝隙处向两侧“掰开”，直接翻到对应页码。
+书本合拢后，镜头会平滑切换至便于观察书口厚度（Fore-edge）的侧俯视角，并将书口直接朝向你的视线方向。此时将鼠标悬停或用手指按住书口厚度层上下滑动，书口侧面会亮起一条金色缝隙，并实时浮现避让手指遮挡的页码与章节预估。点击或松开手指的瞬间，书本便会从你选中的缝隙处向两侧“掰开”，直接翻到对应页码。
 
 第四章 本地导入与排版
 
@@ -34,7 +35,7 @@ const SAMPLE_TEXT = `第一章 纸页间的物理光影
  * 绘制纸张基底质感（微泛黄纸色、纤维颗粒、页眉页脚）
  */
 function paintPaperBase(ctx, bookTitle, pageNumber, totalPages) {
-  ctx.fillStyle = '#f8f3e8';
+  ctx.fillStyle = '#faf5ea';
   ctx.fillRect(0, 0, PAGE_CANVAS_W, PAGE_CANVAS_H);
 
   // 轻微纸张边缘晕影
@@ -47,27 +48,35 @@ function paintPaperBase(ctx, bookTitle, pageNumber, totalPages) {
     PAGE_CANVAS_W * 0.85
   );
   grad.addColorStop(0, 'rgba(255,255,255,0)');
-  grad.addColorStop(1, 'rgba(180,162,132,0.14)');
+  grad.addColorStop(1, 'rgba(175,155,124,0.16)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, PAGE_CANVAS_W, PAGE_CANVAS_H);
 
+  // 细腻纸张纤维噪点
+  ctx.fillStyle = 'rgba(120, 100, 75, 0.025)';
+  for (let i = 0; i < 650; i += 1) {
+    const rx = (i * 197) % PAGE_CANVAS_W;
+    const ry = (i * 353) % PAGE_CANVAS_H;
+    ctx.fillRect(rx, ry, 2, 1);
+  }
+
   // 页眉
   ctx.fillStyle = '#8b7e6d';
-  ctx.font = '500 22px "PingFang SC", "Noto Serif SC", "Songti SC", serif';
+  ctx.font = '500 24px "PingFang SC", "Noto Serif SC", "Songti SC", serif';
   ctx.textAlign = 'center';
-  ctx.fillText(bookTitle || '本地书籍', PAGE_CANVAS_W / 2, 72);
+  ctx.fillText(bookTitle || '本地书籍', PAGE_CANVAS_W / 2, 82);
 
-  ctx.strokeStyle = 'rgba(139, 126, 109, 0.22)';
+  ctx.strokeStyle = 'rgba(139, 126, 109, 0.24)';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.moveTo(88, 94);
-  ctx.lineTo(PAGE_CANVAS_W - 88, 94);
+  ctx.moveTo(100, 106);
+  ctx.lineTo(PAGE_CANVAS_W - 100, 106);
   ctx.stroke();
 
   // 页脚页码
   ctx.fillStyle = '#7c7061';
-  ctx.font = '500 22px "PingFang SC", sans-serif';
-  ctx.fillText(`${pageNumber} / ${totalPages}`, PAGE_CANVAS_W / 2, PAGE_CANVAS_H - 54);
+  ctx.font = '500 24px "PingFang SC", sans-serif';
+  ctx.fillText(`— ${pageNumber} / ${totalPages} —`, PAGE_CANVAS_W / 2, PAGE_CANVAS_H - 60);
 }
 
 /**
@@ -78,16 +87,15 @@ function paginateText(rawText, title) {
   const paragraphs = clean.split('\n');
   const chapterRegex = /^\s*(第[一二三四五六七八九十百千万零〇0-9]+[章回节卷篇].*|Chapter\s+\d+.*)/i;
 
-  const marginX = 92;
+  const marginX = 104;
   const maxLineWidth = PAGE_CANVAS_W - marginX * 2;
-  const lineHeight = 52;
+  const lineHeight = 58;
   const maxLinesPerPage = 19;
 
-  // 借助离屏 Canvas 精确测量中文/英文混排行宽
   const measureCanvas = document.createElement('canvas');
   const mCtx = measureCanvas.getContext('2d');
-  const bodyFont = '400 30px "Songti SC", "Noto Serif SC", "PingFang SC", serif';
-  const headingFont = '700 36px "Songti SC", "Noto Serif SC", "PingFang SC", serif';
+  const bodyFont = '400 34px "Songti SC", "Noto Serif SC", "PingFang SC", serif';
+  const headingFont = '700 42px "Songti SC", "Noto Serif SC", "PingFang SC", serif';
 
   const pages = [];
   const chapters = [];
@@ -119,7 +127,7 @@ function paginateText(rawText, title) {
     }
 
     mCtx.font = bodyFont;
-    let lineBuf = '　　'; // 中文段落首行缩进
+    let lineBuf = '　　';
     for (let i = 0; i < rawLine.length; i += 1) {
       const ch = rawLine[i];
       const testLine = lineBuf + ch;
@@ -161,17 +169,24 @@ function paginateText(rawText, title) {
       paintPaperBase(ctx, title, pageNum, pages.length);
 
       const lines = pages[pageNum - 1] || [];
-      let y = 160;
+      let y = 182;
       ctx.textAlign = 'left';
       for (const item of lines) {
         if (item.isHeading) {
           ctx.font = headingFont;
-          ctx.fillStyle = '#2a2016';
+          ctx.fillStyle = '#241b12';
           ctx.fillText(item.text, marginX, y);
-          y += lineHeight * 1.25;
+          // 章节标题下方装饰细线
+          ctx.strokeStyle = 'rgba(176, 134, 68, 0.45)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(marginX, y + 18);
+          ctx.lineTo(marginX + 140, y + 18);
+          ctx.stroke();
+          y += lineHeight * 1.3;
         } else {
           ctx.font = bodyFont;
-          ctx.fillStyle = '#2d261e';
+          ctx.fillStyle = '#2c241c';
           ctx.fillText(item.text, marginX, y);
           y += lineHeight;
         }
@@ -191,7 +206,6 @@ export async function parseLocalFile(file) {
   if (lower.endsWith('.txt')) {
     const buffer = await file.arrayBuffer();
     let text = new TextDecoder('utf-8', { fatal: false }).decode(buffer);
-    // 若 UTF-8 解码出现大量替换符，回退至 GBK 解码常见中文小说
     if ((text.match(/\uFFFD/g) || []).length > 10) {
       try {
         text = new TextDecoder('gbk').decode(buffer);
@@ -256,7 +270,7 @@ export async function parseLocalFile(file) {
         canvas.width = PAGE_CANVAS_W;
         canvas.height = PAGE_CANVAS_H;
         const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#f8f3e8';
+        ctx.fillStyle = '#faf5ea';
         ctx.fillRect(0, 0, PAGE_CANVAS_W, PAGE_CANVAS_H);
 
         ctx.save();
@@ -280,7 +294,7 @@ export class PageTexturePool {
     this.bookData = bookData;
     this.onTextureReady = onTextureReady;
     this.maxSize = maxSize;
-    this.cache = new Map(); // pageNum -> THREE.CanvasTexture
+    this.cache = new Map();
     this.pending = new Set();
   }
 
@@ -291,13 +305,11 @@ export class PageTexturePool {
 
     if (this.cache.has(pageNum)) {
       const tex = this.cache.get(pageNum);
-      // 刷新 LRU 顺序
       this.cache.delete(pageNum);
       this.cache.set(pageNum, tex);
       return tex;
     }
 
-    // 创建占位纹理并异步填充
     const canvas = document.createElement('canvas');
     canvas.width = PAGE_CANVAS_W;
     canvas.height = PAGE_CANVAS_H;
@@ -306,7 +318,7 @@ export class PageTexturePool {
 
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 4;
+    texture.anisotropy = 8;
 
     this.cache.set(pageNum, texture);
     this.evictIfNeeded();

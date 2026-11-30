@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
+import { ContactShadows, Environment, Lightformer } from '@react-three/drei';
 import Book from './components/Book.jsx';
 import {
   createSampleBook,
@@ -29,7 +31,6 @@ export default function App() {
 
   const totalLeaves = Math.max(1, Math.ceil(bookData.totalPages / 2));
 
-  // 动态页码纹理缓存池
   const texturePool = useMemo(() => {
     return new PageTexturePool(bookData, () => {
       setRenderTick((t) => t + 1);
@@ -47,7 +48,6 @@ export default function App() {
     [texturePool]
   );
 
-  // 触发搓书口模式（支持 3~5 页交错扇形连翻）
   const stepPages = useCallback(
     (deltaLeaves, fastRiffle = false) => {
       if (isClosed) return;
@@ -85,7 +85,6 @@ export default function App() {
     });
   }, []);
 
-  // 键盘快捷键：空格合书/开书，方向键翻页
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.code === 'Space') {
@@ -103,7 +102,6 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [toggleBookClosed, stepPages]);
 
-  // 桌面端鼠标滚轮搓书口快翻
   const handleWheel = useCallback(
     (e) => {
       if (isClosed) return;
@@ -111,12 +109,10 @@ export default function App() {
       wheelAccumRef.current += e.deltaY;
 
       if (absDelta >= 55) {
-        // 高速连续滚动：进入搓页模式
         const dir = e.deltaY > 0 ? 1 : -1;
         stepPages(dir, true);
         wheelAccumRef.current = 0;
       } else if (Math.abs(wheelAccumRef.current) >= 48) {
-        // 低速滚动：触发单页翻动
         const dir = wheelAccumRef.current > 0 ? 1 : -1;
         stepPages(dir, false);
         wheelAccumRef.current = 0;
@@ -125,7 +121,6 @@ export default function App() {
     [isClosed, stepPages]
   );
 
-  // 移动端双指捏合合书手势
   const handleShellTouchStart = useCallback((e) => {
     if (e.touches.length === 2) {
       const dx = e.touches[0].clientX - e.touches[1].clientX;
@@ -158,7 +153,6 @@ export default function App() {
     pinchStartDistRef.current = null;
   }, []);
 
-  // 移动端右侧“拇指搓书口热区”滑动处理
   const handleThumbPointerDown = (e) => {
     e.stopPropagation();
     setThumbActive(true);
@@ -193,7 +187,6 @@ export default function App() {
     setThumbActive(false);
   };
 
-  // 导入本地 TXT / PDF 文件
   const handleFileChange = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -213,7 +206,6 @@ export default function App() {
     }
   };
 
-  // 书口厚度浮窗：自适应避让手指遮挡
   const handleForeEdgeHover = useCallback(
     ({ targetPage, clientX, clientY }) => {
       let matchedChapter = bookData.chapters[0]?.title || '正文';
@@ -242,7 +234,6 @@ export default function App() {
       onTouchMove={handleShellTouchMove}
       onTouchEnd={handleShellTouchEnd}
     >
-      {/* 顶部工具栏 */}
       <header className="top-bar">
         <div className="brand-pill">
           <span className="book-title-text" title={bookData.title}>
@@ -300,7 +291,6 @@ export default function App() {
         </div>
       </header>
 
-      {/* 目录抽屉 */}
       {tocOpen && (
         <aside className="toc-drawer">
           <div className="toc-header">
@@ -335,25 +325,58 @@ export default function App() {
         </aside>
       )}
 
-      {/* 3D WebGL 舞台 */}
       <div className="canvas-stage">
         <Canvas
           frameloop="demand"
           shadows
           dpr={[1, 2]}
-          camera={{ position: [0, 1.05, 3.55], fov: 42, near: 0.1, far: 40 }}
+          gl={{
+            antialias: true,
+            toneMapping: THREE.ACESFilmicToneMapping,
+            toneMappingExposure: 1.06
+          }}
+          camera={{ position: [0, 0.95, 3.45], fov: 40, near: 0.1, far: 40 }}
         >
-          <color attach="background" args={['#171412']} />
-          <ambientLight intensity={0.78} color="#fff7eb" />
+          <color attach="background" args={['#171310']} />
+
+          {/* 纯本地程序化 Studio IBL 环境光贴图（零外部 HDRI CDN） */}
+          <Environment resolution={256}>
+            <group rotation={[-Math.PI / 3, 0, 0]}>
+              <Lightformer
+                form="rect"
+                intensity={2.4}
+                color="#fff2dc"
+                position={[0, 4, 2]}
+                scale={[8, 4, 1]}
+              />
+              <Lightformer
+                form="rect"
+                intensity={1.3}
+                color="#ffdcb0"
+                position={[-4, 1, 3]}
+                scale={[5, 5, 1]}
+              />
+              <Lightformer
+                form="rect"
+                intensity={1.1}
+                color="#dbe8ff"
+                position={[4, 2, -2]}
+                scale={[5, 5, 1]}
+              />
+            </group>
+          </Environment>
+
+          <ambientLight intensity={0.42} color="#fff5e6" />
           <directionalLight
-            position={[3.5, 5.5, 4.5]}
-            intensity={1.55}
-            color="#fff3e0"
+            position={[3.2, 5.2, 4.2]}
+            intensity={1.65}
+            color="#fff1d8"
             castShadow
-            shadow-mapSize-width={1024}
-            shadow-mapSize-height={1024}
+            shadow-mapSize-width={2048}
+            shadow-mapSize-height={2048}
+            shadow-bias={-0.0004}
           />
-          <pointLight position={[-3.2, 2.5, 2.5]} intensity={0.45} color="#ffd9a0" />
+          <pointLight position={[-3.0, 2.2, 2.8]} intensity={0.55} color="#ffd599" />
 
           <Book
             bookData={bookData}
@@ -367,10 +390,19 @@ export default function App() {
             onForeEdgeLeave={() => setForeEdgeTip(null)}
             riffleSignalRef={riffleSignalRef}
           />
+
+          {/* 桌面柔和接触阴影 */}
+          <ContactShadows
+            position={[0, -1.16, 0]}
+            opacity={0.62}
+            scale={8.5}
+            blur={2.4}
+            far={3.5}
+            color="#070504"
+          />
         </Canvas>
       </div>
 
-      {/* 右侧专属拇指“搓书口”热区 */}
       {!isClosed && (
         <div
           className={`thumb-riffle-zone ${thumbActive ? 'active' : ''}`}
@@ -383,7 +415,6 @@ export default function App() {
         </div>
       )}
 
-      {/* 合书状态书口厚度“掰开”自适应浮窗 */}
       {isClosed && foreEdgeTip && (
         <div
           className="fore-edge-tooltip"
@@ -395,7 +426,6 @@ export default function App() {
         </div>
       )}
 
-      {/* 底部快捷控制栏 */}
       <footer className="bottom-bar">
         <button
           type="button"
@@ -407,7 +437,7 @@ export default function App() {
         </button>
         <span className="hint-text hint-desktop">
           {isClosed
-            ? '悬停/点击右侧书口厚度从缝隙掰开 · 空格开书'
+            ? '书口已朝向镜头：悬停/点击右侧书口缝隙掰开 · 空格开书'
             : '拖拽边缘翻页 · 滚轮搓书口 · 空格合书'}
         </span>
         <button
@@ -422,7 +452,6 @@ export default function App() {
 
       {loadingMsg && <div className="loading-banner">{loadingMsg}</div>}
 
-      {/* 无障碍实时页码播报 */}
       <div
         aria-live="polite"
         style={{

@@ -2,24 +2,29 @@ import * as THREE from 'three';
 
 /**
  * 基于 shiarauzo/book-flip 的 MeshStandardMaterial.onBeforeCompile 顶点弯曲着色器
- * 扩展支持：
- * 1. 对角拖拽角翘曲 (uCornerDrag)
- * 2. 背面文字微透印 (uBleedMap) 与书脊内侧阴影衰减
- * 3. 解析法线重算，保持真实 PBR 光影与高光
+ * 增强版：
+ * 1. 静止展开态自带书脊自然拱起弧度 (Resting Spine Bow)
+ * 2. 翻页中段立体弧度 + 对角拖拽角翘曲 (uCornerDrag)
+ * 3. 背面文字微透印 (uBleedMap) + 书脊折缝环境光遮蔽 (Gutter AO)
+ * 4. 解析法线重算，配合 Studio IBL 环境光呈现真实纸张明暗过渡
  */
 export function createBendMaterial({
   map = null,
   bleedMap = null,
+  bumpMap = null,
   isBack = false,
-  pageWidth = 1.45,
-  pageHeight = 2.05,
+  pageWidth = 1.48,
+  pageHeight = 2.08,
   sharedUniforms
 }) {
   const material = new THREE.MeshStandardMaterial({
     map: map || null,
-    color: new THREE.Color('#fbf7ee'),
-    roughness: 0.84,
-    metalness: 0.02,
+    bumpMap: bumpMap || null,
+    bumpScale: 0.0025,
+    color: new THREE.Color('#fcf8ef'),
+    roughness: 0.88,
+    metalness: 0.01,
+    envMapIntensity: 0.55,
     side: THREE.FrontSide
   });
 
@@ -62,22 +67,24 @@ export function createBendMaterial({
           // 外侧边缘略微滞后于书脊，产生自然纸张弯曲弧度
           float lag = sin(uProgress * 3.14159265) * uBend * pow(nx, 1.35);
           // 拖拽角落时的上下倾斜滞后
-          float cornerOffset = uCornerDrag * (ny - 0.5) * sin(uProgress * 3.14159265) * 0.32 * nx;
+          float cornerOffset = uCornerDrag * (ny - 0.5) * sin(uProgress * 3.14159265) * 0.34 * nx;
 
           float theta = clamp(baseAngle - lag + cornerOffset, 0.0, 3.14159265);
 
-          // 纸张拱起高度 (Mid-flip arch)
-          float arch = sin(uProgress * 3.14159265) * sin(nx * 3.14159265) * (0.14 + 0.12 * uBend);
+          // 静止展开态的书脊自然拱起（靠近书脊微翘，外侧落平）
+          float restBow = (1.0 - sin(uProgress * 3.14159265)) * sin(pow(nx, 0.72) * 3.14159265) * 0.055;
+
+          // 翻页中段拱起高度 (Mid-flip arch)
+          float arch = sin(uProgress * 3.14159265) * sin(nx * 3.14159265) * (0.16 + 0.14 * uBend);
 
           // 堆叠 Z 偏移在翻过中点后反转，使左叠页按正确物理顺序覆盖
           float stackSign = mix(1.0, -1.0, smoothstep(0.35, 0.65, uProgress));
           float stackOffset = uStackZ * stackSign;
 
-          // 极小正反面厚度偏移避免 Z-fighting
-          float faceOffset = (uIsBack > 0.5 ? -0.0006 : 0.0006);
+          float faceOffset = (uIsBack > 0.5 ? -0.0007 : 0.0007);
 
           float px = xLocal * cos(theta);
-          float pz = xLocal * sin(theta) + arch + stackOffset + faceOffset * cos(theta);
+          float pz = xLocal * sin(theta) + arch + restBow + stackOffset + faceOffset * cos(theta);
           float py = yLocal;
           return vec3(px, py, pz);
         }
@@ -108,7 +115,7 @@ export function createBendMaterial({
         float nxNorm = clamp(position.x / uPageWidth, 0.0, 1.0);
         float nyNorm = clamp((position.y + uPageHeight * 0.5) / uPageHeight, 0.0, 1.0);
         vPageUv = vec2(uIsBack > 0.5 ? (1.0 - nxNorm) : nxNorm, nyNorm);
-        vSpineShadow = smoothstep(0.0, 0.14, nxNorm);
+        vSpineShadow = smoothstep(0.0, 0.16, nxNorm);
         `
       );
 
@@ -130,16 +137,16 @@ export function createBendMaterial({
           vec2 bleedUv = vec2(1.0 - vPageUv.x, vPageUv.y);
           vec4 bleedTex = texture2D(uBleedMap, bleedUv);
           float inkMask = clamp(1.0 - dot(bleedTex.rgb, vec3(0.3333)), 0.0, 1.0);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.28, 0.25, 0.22), inkMask * 0.065);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.28, 0.25, 0.22), inkMask * 0.055);
         }
-        // 书脊折缝处自然暗角与边缘柔光
-        float gutterDark = mix(0.84, 1.0, vSpineShadow);
+        // 书脊折缝处自然环境光遮蔽暗角
+        float gutterDark = mix(0.76, 1.0, vSpineShadow);
         diffuseColor.rgb *= gutterDark;
         `
       );
   };
 
-  material.customProgramCacheKey = () => `book-bend-${isBack ? 'back' : 'front'}`;
+  material.customProgramCacheKey = () => `book-bend-v2-${isBack ? 'back' : 'front'}`;
   return material;
 }
 
