@@ -2,14 +2,12 @@ import * as THREE from 'three';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
-// 严格使用本地打包的 PDF.js Worker，杜绝外部 CDN 拦截
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
-// 提升离屏渲染分辨率至 1024 x 1440，确保文字边缘锐利清晰
 const PAGE_CANVAS_W = 1024;
 const PAGE_CANVAS_H = 1440;
 
-const SAMPLE_TEXT = `第一章 纸页间的物理光影
+const SAMPLE_BOOK_1 = `第一章 纸页间的物理光影
 
 在数字阅读的时代，人们往往习惯了平面屏幕上的无限滚动，却渐渐遗忘了手指抚过纸张边缘时的微妙阻力与弧度。当我们把目光投向三维空间，一本书不再只是像素的堆叠，而是一个拥有厚度、重量、纸纹与光影层次的实体。
 
@@ -25,20 +23,24 @@ const SAMPLE_TEXT = `第一章 纸页间的物理光影
 
 当你想要暂时合上书本或跳转到全书的某一厚度的位置时，可以点击顶部的“合上书”按钮、按下键盘空格键，或在移动端使用双指捏合手势。
 
-书本合拢后，镜头会平滑切换至便于观察书口厚度（Fore-edge）的侧俯视角，并将书口直接朝向你的视线方向。此时将鼠标悬停或用手指按住书口厚度层上下滑动，书口侧面会亮起一条金色缝隙，并实时浮现避让手指遮挡的页码与章节预估。点击或松开手指的瞬间，书本便会从你选中的缝隙处向两侧“掰开”，直接翻到对应页码。
+书本合拢后，镜头会平滑切换至便于观察书口厚度（Fore-edge）的侧俯视角，并将书口直接朝向你的视线方向。此时将鼠标悬停或用手指按住书口厚度层上下滑动，书口侧面会亮起一条金色缝隙，并实时浮现避让手指遮挡的页码与章节预估。点击或松开手指的瞬间，书本便会从你选中的缝隙处向两侧“掰开”，直接翻到对应页码。`;
 
-第四章 本地导入与排版
+const SAMPLE_BOOK_2 = `第一章 草地与微风
 
-本阅读器完全在本地离线运行，不依赖任何外部公共 CDN。你可以随时导入本地的 .txt 中文小说或 .pdf 电子书。系统会自动完成中文段落排版、章节目录提取，并通过动态页码缓存池按需渲染高清书页纹理，即使面对数百页的大部头也能保持流畅顺滑。`;
+午后的阳光穿过树梢，落在摊开的书页上。你可以切换到“草地”阅读场景，拉大风速滑块，观察纸张外缘在微风中轻柔颤动的物理细节。
 
-/**
- * 绘制纸张基底质感（微泛黄纸色、纤维颗粒、页眉页脚）
- */
+第二章 自由镜头与光影
+
+在书桌、草地或壁炉夜读场景下，拖动书本外的空白区域或右键拖拽，即可自由旋转与缩放镜头，从任意角度欣赏纸张的曲面弧度与移动光源投下的立体阴影。`;
+
+const SAMPLE_BOOK_3 = `第一章 书架与典藏
+
+点击顶部“书架”按钮，所有内置典藏与你导入的本地 TXT/PDF 书籍都会整齐陈列在木质书架上。点击任意一本书的书脊即可将它取下，更换你喜欢的亚麻、皮革、牛皮纸或绒布装帧后，放在不同的环境里慢慢品读。`;
+
 function paintPaperBase(ctx, bookTitle, pageNumber, totalPages) {
   ctx.fillStyle = '#faf5ea';
   ctx.fillRect(0, 0, PAGE_CANVAS_W, PAGE_CANVAS_H);
 
-  // 轻微纸张边缘晕影
   const grad = ctx.createRadialGradient(
     PAGE_CANVAS_W * 0.5,
     PAGE_CANVAS_H * 0.5,
@@ -52,7 +54,6 @@ function paintPaperBase(ctx, bookTitle, pageNumber, totalPages) {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, PAGE_CANVAS_W, PAGE_CANVAS_H);
 
-  // 细腻纸张纤维噪点
   ctx.fillStyle = 'rgba(120, 100, 75, 0.025)';
   for (let i = 0; i < 650; i += 1) {
     const rx = (i * 197) % PAGE_CANVAS_W;
@@ -60,7 +61,6 @@ function paintPaperBase(ctx, bookTitle, pageNumber, totalPages) {
     ctx.fillRect(rx, ry, 2, 1);
   }
 
-  // 页眉
   ctx.fillStyle = '#8b7e6d';
   ctx.font = '500 24px "PingFang SC", "Noto Serif SC", "Songti SC", serif';
   ctx.textAlign = 'center';
@@ -73,16 +73,12 @@ function paintPaperBase(ctx, bookTitle, pageNumber, totalPages) {
   ctx.lineTo(PAGE_CANVAS_W - 100, 106);
   ctx.stroke();
 
-  // 页脚页码
   ctx.fillStyle = '#7c7061';
   ctx.font = '500 24px "PingFang SC", sans-serif';
   ctx.fillText(`— ${pageNumber} / ${totalPages} —`, PAGE_CANVAS_W / 2, PAGE_CANVAS_H - 60);
 }
 
-/**
- * 中文文本自动排版与章节提取
- */
-function paginateText(rawText, title) {
+function paginateText(rawText, title, id, coverStyle = 'linen') {
   const clean = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const paragraphs = clean.split('\n');
   const chapterRegex = /^\s*(第[一二三四五六七八九十百千万零〇0-9]+[章回节卷篇].*|Chapter\s+\d+.*)/i;
@@ -158,6 +154,8 @@ function paginateText(rawText, title) {
   }
 
   return {
+    id: id || `book-${Date.now()}`,
+    coverStyle,
     type: 'txt',
     title,
     totalPages: pages.length,
@@ -176,7 +174,6 @@ function paginateText(rawText, title) {
           ctx.font = headingFont;
           ctx.fillStyle = '#241b12';
           ctx.fillText(item.text, marginX, y);
-          // 章节标题下方装饰细线
           ctx.strokeStyle = 'rgba(176, 134, 68, 0.45)';
           ctx.lineWidth = 2;
           ctx.beginPath();
@@ -195,8 +192,12 @@ function paginateText(rawText, title) {
   };
 }
 
-export function createSampleBook() {
-  return paginateText(SAMPLE_TEXT, '纸上光阴 · 3D 物理书');
+export function createBuiltInLibrary() {
+  return [
+    paginateText(SAMPLE_BOOK_1, '纸上光阴', 'sample-1', 'linen'),
+    paginateText(SAMPLE_BOOK_2, '山海微风集', 'sample-2', 'leather'),
+    paginateText(SAMPLE_BOOK_3, '木架藏书录', 'sample-3', 'velvet')
+  ];
 }
 
 export async function parseLocalFile(file) {
@@ -213,7 +214,7 @@ export async function parseLocalFile(file) {
         // 保持原文本
       }
     }
-    return paginateText(text, baseTitle);
+    return paginateText(text, baseTitle, `local-${Date.now()}`, 'kraft');
   }
 
   if (lower.endsWith('.pdf')) {
@@ -236,7 +237,7 @@ export async function parseLocalFile(file) {
         }
       }
     } catch {
-      // 忽略无目录 PDF 的大纲错误
+      // 忽略无目录 PDF
     }
 
     if (chapters.length === 0) {
@@ -247,6 +248,8 @@ export async function parseLocalFile(file) {
     }
 
     return {
+      id: `pdf-${Date.now()}`,
+      coverStyle: 'velvet',
       type: 'pdf',
       title: baseTitle,
       totalPages,
@@ -286,9 +289,6 @@ export async function parseLocalFile(file) {
   throw new Error('仅支持 .txt 或 .pdf 格式电子书');
 }
 
-/**
- * 动态页码 LRU 纹理缓存池：仅保留当前阅读位置前后有限页，防止内存溢出
- */
 export class PageTexturePool {
   constructor(bookData, onTextureReady, maxSize = 24) {
     this.bookData = bookData;

@@ -5,7 +5,6 @@ import { createBendMaterial, updateBendMaterialTextures } from '../shaders/bendM
 export const PAGE_WIDTH = 1.48;
 export const PAGE_HEIGHT = 2.08;
 
-// 共享程序化纸张纤维凹凸纹理（只生成一次，所有书页复用）
 let sharedPaperBumpTex = null;
 function getPaperBumpTexture() {
   if (sharedPaperBumpTex) return sharedPaperBumpTex;
@@ -31,7 +30,8 @@ function getPaperBumpTexture() {
 }
 
 /**
- * 单张物理书页组件（包含正面与反面两片共享弯曲 Uniform 的细分网格）
+ * 单张物理书页组件
+ * 正反两面使用相同拓扑平面，通过 FrontSide / BackSide 配合顶点弯曲实现零透视双面渲染
  */
 export default function Page({
   leafIndex,
@@ -40,24 +40,20 @@ export default function Page({
   backTexture,
   registerLeafRef
 }) {
-  const frontMeshRef = useRef();
-  const backMeshRef = useRef();
-
   const uniformsRef = useRef({
     uProgress: { value: 0 },
     uBend: { value: 0.45 },
     uStackZ: { value: 0 },
-    uCornerDrag: { value: 0 }
+    uCornerDrag: { value: 0 },
+    uWind: { value: 0 },
+    uTime: { value: 0 }
   });
 
-  const { frontGeo, backGeo } = useMemo(() => {
-    const fg = new THREE.PlaneGeometry(PAGE_WIDTH, PAGE_HEIGHT, 40, 24);
-    fg.translate(PAGE_WIDTH / 2, 0, 0);
-
-    const bg = new THREE.PlaneGeometry(PAGE_WIDTH, PAGE_HEIGHT, 40, 24);
-    bg.rotateY(Math.PI);
-    bg.translate(PAGE_WIDTH / 2, 0, 0);
-    return { frontGeo: fg, backGeo: bg };
+  // 正反面共用同一份基础细分平面，避免 rotateY 导致的绕序反转
+  const pageGeo = useMemo(() => {
+    const g = new THREE.PlaneGeometry(PAGE_WIDTH, PAGE_HEIGHT, 40, 24);
+    g.translate(PAGE_WIDTH / 2, 0, 0);
+    return g;
   }, []);
 
   const bumpMap = useMemo(() => getPaperBumpTexture(), []);
@@ -104,12 +100,11 @@ export default function Page({
 
   useEffect(() => {
     return () => {
-      frontGeo.dispose();
-      backGeo.dispose();
+      pageGeo.dispose();
       frontMat.dispose();
       backMat.dispose();
     };
-  }, [frontGeo, backGeo, frontMat, backMat]);
+  }, [pageGeo, frontMat, backMat]);
 
   const maxThick = Math.min(0.24, Math.max(0.06, totalLeaves * 0.0028));
   const normalizedDepth = totalLeaves > 1 ? leafIndex / (totalLeaves - 1) : 0;
@@ -117,20 +112,8 @@ export default function Page({
 
   return (
     <group>
-      <mesh
-        ref={frontMeshRef}
-        geometry={frontGeo}
-        material={frontMat}
-        castShadow
-        receiveShadow
-      />
-      <mesh
-        ref={backMeshRef}
-        geometry={backGeo}
-        material={backMat}
-        castShadow
-        receiveShadow
-      />
+      <mesh geometry={pageGeo} material={frontMat} castShadow receiveShadow />
+      <mesh geometry={pageGeo} material={backMat} castShadow receiveShadow />
     </group>
   );
 }
