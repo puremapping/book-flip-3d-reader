@@ -1,0 +1,347 @@
+import * as THREE from 'three';
+import * as pdfjsLib from 'pdfjs-dist';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+
+// 严格使用本地打包的 PDF.js Worker，杜绝外部 CDN 拦截
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+const PAGE_CANVAS_W = 896;
+const PAGE_CANVAS_H = 1260;
+
+const SAMPLE_TEXT = `第一章 纸页间的物理光影
+
+在数字阅读的时代，人们往往习惯了平面屏幕上的无限滚动，却渐渐遗忘了手指抚过纸张边缘时的微妙阻力与弧度。当我们把目光投向三维空间，一本书不再只是像素的堆叠，而是一个拥有厚度、重量、纸纹与光影层次的实体。
+
+你可以用鼠标或手指轻轻按住书页边缘向右或向左拖动，观察纸张在三维空间中随受力而产生的自然弯曲。当你快速甩手松开时，页面会根据瞬时滑动速度决定干脆地翻过，或是轻柔地弹回原位。
+
+第二章 搓书口的节奏感
+
+在实体书阅读中，最令人着迷的动作之一便是“搓书口”。四指托住书背，拇指快速滑过书口边缘，纸张便会发出清脆密集的“哗啦啦”声，三五页纸在空中交错扇形翻飞，帮助你凭直觉快速浏览。
+
+在本阅读器中，桌面端滚动鼠标滚轮、移动端在右侧专属“拇指搓书口热区”上下滑动，都能触发这种真实的物理反馈。低速滑动时逐页细读，高速连续滑动时则自动进入搓页模式。
+
+第三章 合书与书口定位
+
+当你想要暂时合上书本或跳转到全书的某一厚度的位置时，可以点击顶部的“合上书”按钮、按下键盘空格键，或在移动端使用双指捏合手势。
+
+书本合拢后，镜头会平滑切换至便于观察书口厚度（Fore-edge）的侧俯视角。此时将鼠标悬停或用手指按住书口厚度层上下滑动，书口侧面会亮起一条金色缝隙，并实时浮现避让手指遮挡的页码与章节预估。点击或松开手指的瞬间，书本便会从你选中的缝隙处向两侧“掰开”，直接翻到对应页码。
+
+第四章 本地导入与排版
+
+本阅读器完全在本地离线运行，不依赖任何外部公共 CDN。你可以随时导入本地的 .txt 中文小说或 .pdf 电子书。系统会自动完成中文段落排版、章节目录提取，并通过动态页码缓存池按需渲染高清书页纹理，即使面对数百页的大部头也能保持流畅顺滑。`;
+
+/**
+ * 绘制纸张基底质感（微泛黄纸色、纤维颗粒、页眉页脚）
+ */
+function paintPaperBase(ctx, bookTitle, pageNumber, totalPages) {
+  ctx.fillStyle = '#f8f3e8';
+  ctx.fillRect(0, 0, PAGE_CANVAS_W, PAGE_CANVAS_H);
+
+  // 轻微纸张边缘晕影
+  const grad = ctx.createRadialGradient(
+    PAGE_CANVAS_W * 0.5,
+    PAGE_CANVAS_H * 0.5,
+    PAGE_CANVAS_W * 0.25,
+    PAGE_CANVAS_W * 0.5,
+    PAGE_CANVAS_H * 0.5,
+    PAGE_CANVAS_W * 0.85
+  );
+  grad.addColorStop(0, 'rgba(255,255,255,0)');
+  grad.addColorStop(1, 'rgba(180,162,132,0.14)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, PAGE_CANVAS_W, PAGE_CANVAS_H);
+
+  // 页眉
+  ctx.fillStyle = '#8b7e6d';
+  ctx.font = '500 22px "PingFang SC", "Noto Serif SC", "Songti SC", serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(bookTitle || '本地书籍', PAGE_CANVAS_W / 2, 72);
+
+  ctx.strokeStyle = 'rgba(139, 126, 109, 0.22)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(88, 94);
+  ctx.lineTo(PAGE_CANVAS_W - 88, 94);
+  ctx.stroke();
+
+  // 页脚页码
+  ctx.fillStyle = '#7c7061';
+  ctx.font = '500 22px "PingFang SC", sans-serif';
+  ctx.fillText(`${pageNumber} / ${totalPages}`, PAGE_CANVAS_W / 2, PAGE_CANVAS_H - 54);
+}
+
+/**
+ * 中文文本自动排版与章节提取
+ */
+function paginateText(rawText, title) {
+  const clean = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const paragraphs = clean.split('\n');
+  const chapterRegex = /^\s*(第[一二三四五六七八九十百千万零〇0-9]+[章回节卷篇].*|Chapter\s+\d+.*)/i;
+
+  const marginX = 92;
+  const maxLineWidth = PAGE_CANVAS_W - marginX * 2;
+  const lineHeight = 52;
+  const maxLinesPerPage = 19;
+
+  // 借助离屏 Canvas 精确测量中文/英文混排行宽
+  const measureCanvas = document.createElement('canvas');
+  const mCtx = measureCanvas.getContext('2d');
+  const bodyFont = '400 30px "Songti SC", "Noto Serif SC", "PingFang SC", serif';
+  const headingFont = '700 36px "Songti SC", "Noto Serif SC", "PingFang SC", serif';
+
+  const pages = [];
+  const chapters = [];
+  let currentLines = [];
+
+  const pushPage = () => {
+    if (currentLines.length > 0) {
+      pages.push(currentLines);
+      currentLines = [];
+    }
+  };
+
+  for (let pIdx = 0; pIdx < paragraphs.length; pIdx += 1) {
+    const rawLine = paragraphs[pIdx].trim();
+    if (!rawLine) {
+      if (currentLines.length > 0 && currentLines.length < maxLinesPerPage - 1) {
+        currentLines.push({ text: '', isHeading: false });
+      }
+      continue;
+    }
+
+    const isHeading = chapterRegex.test(rawLine);
+    if (isHeading) {
+      if (currentLines.length > 0) pushPage();
+      chapters.push({ title: rawLine.slice(0, 32), page: pages.length + 1 });
+      currentLines.push({ text: rawLine, isHeading: true });
+      currentLines.push({ text: '', isHeading: false });
+      continue;
+    }
+
+    mCtx.font = bodyFont;
+    let lineBuf = '　　'; // 中文段落首行缩进
+    for (let i = 0; i < rawLine.length; i += 1) {
+      const ch = rawLine[i];
+      const testLine = lineBuf + ch;
+      if (mCtx.measureText(testLine).width > maxLineWidth && lineBuf.trim().length > 0) {
+        currentLines.push({ text: lineBuf, isHeading: false });
+        if (currentLines.length >= maxLinesPerPage) {
+          pushPage();
+        }
+        lineBuf = ch;
+      } else {
+        lineBuf = testLine;
+      }
+    }
+    if (lineBuf.trim().length > 0) {
+      currentLines.push({ text: lineBuf, isHeading: false });
+      if (currentLines.length >= maxLinesPerPage) {
+        pushPage();
+      }
+    }
+  }
+  pushPage();
+
+  if (pages.length === 0) {
+    pages.push([{ text: '（空白文档）', isHeading: false }]);
+  }
+  if (chapters.length === 0) {
+    chapters.push({ title: '正文开始', page: 1 });
+  }
+
+  return {
+    type: 'txt',
+    title,
+    totalPages: pages.length,
+    chapters,
+    renderPageToCanvas: async (pageNum, canvas) => {
+      canvas.width = PAGE_CANVAS_W;
+      canvas.height = PAGE_CANVAS_H;
+      const ctx = canvas.getContext('2d');
+      paintPaperBase(ctx, title, pageNum, pages.length);
+
+      const lines = pages[pageNum - 1] || [];
+      let y = 160;
+      ctx.textAlign = 'left';
+      for (const item of lines) {
+        if (item.isHeading) {
+          ctx.font = headingFont;
+          ctx.fillStyle = '#2a2016';
+          ctx.fillText(item.text, marginX, y);
+          y += lineHeight * 1.25;
+        } else {
+          ctx.font = bodyFont;
+          ctx.fillStyle = '#2d261e';
+          ctx.fillText(item.text, marginX, y);
+          y += lineHeight;
+        }
+      }
+    }
+  };
+}
+
+export function createSampleBook() {
+  return paginateText(SAMPLE_TEXT, '纸上光阴 · 3D 物理书');
+}
+
+export async function parseLocalFile(file) {
+  const lower = file.name.toLowerCase();
+  const baseTitle = file.name.replace(/\.(txt|pdf)$/i, '');
+
+  if (lower.endsWith('.txt')) {
+    const buffer = await file.arrayBuffer();
+    let text = new TextDecoder('utf-8', { fatal: false }).decode(buffer);
+    // 若 UTF-8 解码出现大量替换符，回退至 GBK 解码常见中文小说
+    if ((text.match(/\uFFFD/g) || []).length > 10) {
+      try {
+        text = new TextDecoder('gbk').decode(buffer);
+      } catch {
+        // 保持原文本
+      }
+    }
+    return paginateText(text, baseTitle);
+  }
+
+  if (lower.endsWith('.pdf')) {
+    const buffer = await file.arrayBuffer();
+    const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+    const pdfDoc = await loadingTask.promise;
+    const totalPages = pdfDoc.numPages;
+
+    const chapters = [];
+    try {
+      const outline = await pdfDoc.getOutline();
+      if (outline && outline.length > 0) {
+        for (const item of outline.slice(0, 60)) {
+          let pageNum = 1;
+          if (Array.isArray(item.dest)) {
+            const pageIndex = await pdfDoc.getPageIndex(item.dest[0]);
+            pageNum = pageIndex + 1;
+          }
+          chapters.push({ title: item.title || `第 ${pageNum} 页`, page: pageNum });
+        }
+      }
+    } catch {
+      // 忽略无目录 PDF 的大纲错误
+    }
+
+    if (chapters.length === 0) {
+      const step = Math.max(1, Math.ceil(totalPages / 10));
+      for (let p = 1; p <= totalPages; p += step) {
+        chapters.push({ title: `第 ${p} 页`, page: p });
+      }
+    }
+
+    return {
+      type: 'pdf',
+      title: baseTitle,
+      totalPages,
+      chapters,
+      destroy: () => pdfDoc.destroy?.(),
+      renderPageToCanvas: async (pageNum, canvas) => {
+        if (pageNum < 1 || pageNum > totalPages) {
+          canvas.width = PAGE_CANVAS_W;
+          canvas.height = PAGE_CANVAS_H;
+          const ctx = canvas.getContext('2d');
+          paintPaperBase(ctx, baseTitle, pageNum, totalPages);
+          return;
+        }
+        const page = await pdfDoc.getPage(pageNum);
+        const viewport0 = page.getViewport({ scale: 1 });
+        const scale = Math.min(
+          PAGE_CANVAS_W / viewport0.width,
+          PAGE_CANVAS_H / viewport0.height
+        );
+        const viewport = page.getViewport({ scale });
+        canvas.width = PAGE_CANVAS_W;
+        canvas.height = PAGE_CANVAS_H;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#f8f3e8';
+        ctx.fillRect(0, 0, PAGE_CANVAS_W, PAGE_CANVAS_H);
+
+        ctx.save();
+        const offsetX = (PAGE_CANVAS_W - viewport.width) / 2;
+        const offsetY = (PAGE_CANVAS_H - viewport.height) / 2;
+        ctx.translate(offsetX, offsetY);
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        ctx.restore();
+      }
+    };
+  }
+
+  throw new Error('仅支持 .txt 或 .pdf 格式电子书');
+}
+
+/**
+ * 动态页码 LRU 纹理缓存池：仅保留当前阅读位置前后有限页，防止内存溢出
+ */
+export class PageTexturePool {
+  constructor(bookData, onTextureReady, maxSize = 24) {
+    this.bookData = bookData;
+    this.onTextureReady = onTextureReady;
+    this.maxSize = maxSize;
+    this.cache = new Map(); // pageNum -> THREE.CanvasTexture
+    this.pending = new Set();
+  }
+
+  getTexture(pageNum) {
+    if (!this.bookData || pageNum < 1 || pageNum > this.bookData.totalPages) {
+      return null;
+    }
+
+    if (this.cache.has(pageNum)) {
+      const tex = this.cache.get(pageNum);
+      // 刷新 LRU 顺序
+      this.cache.delete(pageNum);
+      this.cache.set(pageNum, tex);
+      return tex;
+    }
+
+    // 创建占位纹理并异步填充
+    const canvas = document.createElement('canvas');
+    canvas.width = PAGE_CANVAS_W;
+    canvas.height = PAGE_CANVAS_H;
+    const ctx = canvas.getContext('2d');
+    paintPaperBase(ctx, this.bookData.title, pageNum, this.bookData.totalPages);
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 4;
+
+    this.cache.set(pageNum, texture);
+    this.evictIfNeeded();
+
+    if (!this.pending.has(pageNum)) {
+      this.pending.add(pageNum);
+      this.bookData
+        .renderPageToCanvas(pageNum, canvas)
+        .then(() => {
+          texture.needsUpdate = true;
+          this.pending.delete(pageNum);
+          this.onTextureReady?.();
+        })
+        .catch(() => {
+          this.pending.delete(pageNum);
+        });
+    }
+
+    return texture;
+  }
+
+  evictIfNeeded() {
+    while (this.cache.size > this.maxSize) {
+      const oldestKey = this.cache.keys().next().value;
+      const oldTex = this.cache.get(oldestKey);
+      this.cache.delete(oldestKey);
+      oldTex?.dispose();
+    }
+  }
+
+  dispose() {
+    for (const tex of this.cache.values()) {
+      tex.dispose();
+    }
+    this.cache.clear();
+    this.pending.clear();
+  }
+}
